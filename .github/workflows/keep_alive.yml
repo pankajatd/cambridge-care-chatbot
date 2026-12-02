@@ -2,21 +2,117 @@ name: Keep Streamlit Chatbot Awake
 
 on:
   schedule:
-    # Runs every 4 hours, 24/7/365 to keep the app awake and active
-    - cron: '0 */4 * * *'
+    # Staggered off-peak minutes every hour (avoids GitHub :00/:30 cron queue drops and stays well inside Streamlit's 12h sleep window)
+    - cron: '17 */1 * * *'
+    - cron: '47 */1 * * *'
   push:
     paths:
       - '.github/workflows/keep_alive.yml'
-  workflow_dispatch: # Allows manual trigger anytime
+  workflow_dispatch:
 
 jobs:
   keep-alive:
-    name: Wake up Streamlit App (Puppeteer Browser)
-    runs-on: ubuntu-latest
+    name: Keep Streamlit App Awake (Playwright Chrome)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Launch Headless Browser and Keep Streamlit Awake
-        uses: gpenessot/streamlit-keep-alive@v1
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          app-urls: |
-            https://cambridge-care-chatbot.streamlit.app
-          timeout: 120
+          python-version: '3.12'
+
+      - name: Install Playwright & Ensure Browser Available
+        run: |
+          python -m pip install --quiet playwright
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            python -m playwright install --with-deps chromium
+          fi
+
+      - name: Visit Chatbot via Headless Chrome & Verify Interactive Session
+        run: |
+          python - << 'EOF'
+          from playwright.sync_api import sync_playwright
+
+          URL = "https://cambridge-care-chatbot.streamlit.app/"
+
+          def keep_streamlit_awake():
+              with sync_playwright() as p:
+                  try:
+                      browser = p.chromium.launch(
+                          channel="chrome",
+                          headless=True,
+                          args=["--no-sandbox", "--disable-dev-shm-usage"],
+                      )
+                      print("Launched pre-installed Google Chrome.", flush=True)
+                  except Exception:
+                      browser = p.chromium.launch(
+                          headless=True,
+                          args=["--no-sandbox", "--disable-dev-shm-usage"],
+                      )
+                      print("Launched Playwright Chromium.", flush=True)
+
+                  context = browser.new_context(
+                      user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                      viewport={"width": 1280, "height": 800},
+                  )
+                  page = context.new_page()
+                  print(f"Navigating to {URL} ...", flush=True)
+                  page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+                  page.wait_for_timeout(8000)
+
+                  def get_all_text():
+                      parts = []
+                      for frame in page.frames:
+                          try:
+                              parts.append(frame.inner_text("body"))
+                          except Exception:
+                              pass
+                      return "\n".join(parts)
+
+                  wake_btn = page.locator("button:has-text('get this app back up'), button[data-testid*='wakeup']")
+                  if wake_btn.count() > 0:
+                      print("Sleep screen detected! Clicking wake-up button...", flush=True)
+                      wake_btn.first.click()
+
+                  loaded = False
+                  target_frame = None
+                  for attempt in range(24):
+                      for frame in page.frames:
+                          try:
+                              txt = frame.inner_text("body")
+                              if "Cambridge Care Services" in txt and "07917 611 425" in txt:
+                                  loaded = True
+                                  target_frame = frame
+                                  break
+                          except Exception:
+                              pass
+                      if loaded:
+                          print(f"Verified Streamlit app UI rendered (attempt {attempt + 1}).", flush=True)
+                          break
+                      if wake_btn.count() > 0:
+                          try:
+                              wake_btn.first.click()
+                          except Exception:
+                              pass
+                      page.wait_for_timeout(5000)
+
+                  if not loaded:
+                      snippet = get_all_text()[:500]
+                      browser.close()
+                      raise RuntimeError(f"App UI did not finish loading within timeout. Page text: {snippet!r}")
+
+                  if target_frame is not None:
+                      area_btn = target_frame.locator("button:has-text('Area Coverage')")
+                      if area_btn.count() > 0:
+                          area_btn.first.click()
+                          page.wait_for_timeout(4000)
+                          frame_txt = target_frame.inner_text("body")
+                          if "Areas & Postcodes Covered" in frame_txt:
+                              print("Verified two-way WebSocket interaction ('Area Coverage' card opened).", flush=True)
+
+                  page.wait_for_timeout(3000)
+                  browser.close()
+                  print("SUCCESS: Streamlit chatbot is awake, warm, and interactive.", flush=True)
+
+          keep_streamlit_awake()
+          EOF
