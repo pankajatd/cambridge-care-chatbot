@@ -1,6 +1,6 @@
 /**
  * Cambridge Care Services - Official AI Care Assistant Web Widget
- * Host: https://cambridge-care-chatbot.streamlit.app
+ * Host: https://d3gk5e3ye0jjwk.cloudfront.net
  */
 (function() {
   if (document.getElementById("ccs-chatbot-root")) return;
@@ -192,7 +192,7 @@
   function openChat() {
     isOpen = true;
     if (!iframeLoaded) {
-      iframe.src = "https://cambridge-care-chatbot.streamlit.app/?embed=true";
+      iframe.src = "https://d3gk5e3ye0jjwk.cloudfront.net/?embed=true";
       iframeLoaded = true;
     }
     win.style.display = "block";
